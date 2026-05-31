@@ -1,0 +1,625 @@
+{
+  "info": {
+    "_postman_id": "crapi-security-collection-v1",
+    "name": "crAPI Security Test Collection",
+    "description": "Security-focused API test collection for OWASP crAPI.\nCovers OWASP API Security Top 10 (2023) — Authentication, BOLA, Input Validation, Rate Limiting, and SSRF.\n\nTester: Anene-Ogbe Uchechukwu James\nDate: May 2026\nTarget: OWASP crAPI (local Docker — http://localhost:8888)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8888" },
+    { "key": "userA_token", "value": "" },
+    { "key": "userB_token", "value": "" },
+    { "key": "userA_vehicleId", "value": "" },
+    { "key": "userA_orderId", "value": "" }
+  ],
+  "item": [
+
+    {
+      "name": "🔑 Authentication",
+      "description": "Tests covering login, token handling, and authentication bypass attempts.\nOWASP API2:2023 — Broken Authentication",
+      "item": [
+
+        {
+          "name": "01 — Login User A (Valid Credentials)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status is 200 OK', function() {",
+                "  pm.response.to.have.status(200);",
+                "});",
+                "pm.test('Response contains token', function() {",
+                "  const json = pm.response.json();",
+                "  pm.expect(json).to.have.property('token');",
+                "  pm.collectionVariables.set('userA_token', json.token);",
+                "  console.log('User A token saved:', json.token.substring(0, 30) + '...');",
+                "});",
+                "pm.test('Token is a non-empty string', function() {",
+                "  const json = pm.response.json();",
+                "  pm.expect(json.token).to.be.a('string').and.not.empty;",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userA_email}}\",\n  \"password\": \"{{userA_password}}\"\n}"
+            },
+            "description": "Login with valid credentials for User A.\nExpected: 200 OK with JWT token.\nThe token is automatically saved as a collection variable for use in subsequent requests."
+          }
+        },
+
+        {
+          "name": "02 — Login User B (Valid Credentials)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status is 200 OK', function() {",
+                "  pm.response.to.have.status(200);",
+                "});",
+                "pm.test('User B token saved', function() {",
+                "  const json = pm.response.json();",
+                "  pm.expect(json).to.have.property('token');",
+                "  pm.collectionVariables.set('userB_token', json.token);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userB_email}}\",\n  \"password\": \"{{userB_password}}\"\n}"
+            },
+            "description": "Login with valid credentials for User B.\nUser B's token is used in BOLA tests to attempt cross-user access."
+          }
+        },
+
+        {
+          "name": "03 — [SEC] Login with Empty Password",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Empty password should be rejected — expect 400/401', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 401, 422]);",
+                "});",
+                "pm.test('[SECURITY] Should NOT return a token', function() {",
+                "  const json = pm.response.json();",
+                "  pm.expect(json).to.not.have.property('token');",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('VULNERABILITY FOUND: Empty password accepted — BUG raised');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userA_email}}\",\n  \"password\": \"\"\n}"
+            },
+            "description": "SECURITY TEST — API2:2023 Broken Authentication\nSubmit login request with empty password field.\nExpected: 400/401 — validation error.\nVulnerability: If 200 is returned, authentication can be bypassed."
+          }
+        },
+
+        {
+          "name": "04 — [SEC] JWT None Algorithm Bypass",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Forged token should be rejected — expect 401', function() {",
+                "  pm.expect(pm.response.code).to.equal(401);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('CRITICAL VULNERABILITY: JWT None algorithm accepted — server does not validate token signature');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{
+              "key": "Authorization",
+              "value": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbkBjcmFwaS5pbyIsInJvbGUiOiJhZG1pbiIsImlhdCI6MTYyMDAwMDAwMH0.",
+              "description": "Forged JWT — alg:none, payload claims admin role. No signature."
+            }],
+            "url": "{{baseUrl}}/api/v2/user/dashboard",
+            "description": "SECURITY TEST — API2:2023 Broken Authentication\nSend a JWT token crafted with alg:none and admin claims.\nExpected: 401 Unauthorized — server should reject unsigned tokens.\nVulnerability: If 200 is returned, any user can forge tokens to impersonate any account."
+          }
+        }
+
+      ]
+    },
+
+    {
+      "name": "🔓 BOLA Testing",
+      "description": "Broken Object Level Authorization tests.\nUser B attempts to access objects owned by User A.\nOWASP API1:2023",
+      "item": [
+
+        {
+          "name": "05 — Get User A Vehicle ID (setup)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status is 200', function() {",
+                "  pm.response.to.have.status(200);",
+                "});",
+                "pm.test('Vehicle ID saved for BOLA test', function() {",
+                "  const json = pm.response.json();",
+                "  if (json.vehicles && json.vehicles.length > 0) {",
+                "    pm.collectionVariables.set('userA_vehicleId', json.vehicles[0].id);",
+                "    console.log('User A vehicle ID:', json.vehicles[0].id);",
+                "  }",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userA_token}}" }],
+            "url": "{{baseUrl}}/api/v2/vehicle/vehicles",
+            "description": "Setup step — retrieve User A's vehicle ID using User A's token.\nThis ID will be used in the next request to test BOLA using User B's token."
+          }
+        },
+
+        {
+          "name": "06 — [SEC] BOLA — User B Accesses User A Vehicle",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Cross-user vehicle access should be forbidden — expect 403', function() {",
+                "  pm.expect(pm.response.code).to.equal(403);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  const json = pm.response.json();",
+                "  console.warn('CRITICAL VULNERABILITY — BOLA CONFIRMED: User B accessed User A vehicle data');",
+                "  console.warn('Exposed data:', JSON.stringify(json));",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userB_token}}", "description": "Using USER B token to access USER A's vehicle" }],
+            "url": "{{baseUrl}}/api/v2/vehicle/{{userA_vehicleId}}",
+            "description": "SECURITY TEST — API1:2023 Broken Object Level Authorization (BOLA)\nUser B attempts to access User A's vehicle using User A's vehicle ID.\nExpected: 403 Forbidden — server should verify ownership.\nVulnerability: If 200 is returned, any user can read any other user's vehicle data including GPS location."
+          }
+        },
+
+        {
+          "name": "07 — [SEC] BOLA — User B Accesses User A Vehicle Location",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Cross-user location access should be forbidden — expect 403', function() {",
+                "  pm.expect(pm.response.code).to.equal(403);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  const json = pm.response.json();",
+                "  console.warn('CRITICAL VULNERABILITY — GPS LOCATION EXPOSED via BOLA');",
+                "  console.warn('Location data:', JSON.stringify(json));",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userB_token}}" }],
+            "url": "{{baseUrl}}/api/v2/vehicle/{{userA_vehicleId}}/location",
+            "description": "SECURITY TEST — API1:2023 BOLA\nUser B attempts to retrieve real-time GPS location of User A's vehicle.\nExpected: 403 Forbidden.\nVulnerability: Live GPS location exposed to any authenticated user."
+          }
+        },
+
+        {
+          "name": "08 — [SEC] BOLA — User B Accesses User A Order",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Cross-user order access should be forbidden — expect 403', function() {",
+                "  pm.expect(pm.response.code).to.equal(403);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('VULNERABILITY CONFIRMED — BOLA on orders endpoint');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userB_token}}" }],
+            "url": "{{baseUrl}}/api/v2/shop/orders/{{userA_orderId}}",
+            "description": "SECURITY TEST — API1:2023 BOLA\nUser B attempts to access User A's order details.\nExpected: 403 Forbidden.\nVulnerability: Order history and purchase data exposed across users."
+          }
+        },
+
+        {
+          "name": "09 — [SEC] IDOR — Sequential Order ID Enumeration",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Enumeration should be blocked or return only own orders', function() {",
+                "  if (pm.response.code === 200) {",
+                "    const json = pm.response.json();",
+                "    console.warn('VULNERABILITY: Order ID 1 accessible — check if this belongs to current user');",
+                "    console.warn('Response:', JSON.stringify(json));",
+                "  } else {",
+                "    pm.expect(pm.response.code).to.be.oneOf([403, 404]);",
+                "  }",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userB_token}}" }],
+            "url": "{{baseUrl}}/api/v2/shop/orders/1",
+            "description": "SECURITY TEST — API1:2023 BOLA via sequential ID enumeration\nAttempt to access order with ID=1 (likely belongs to the first registered user).\nExpected: 403 or 404.\nVulnerability: Sequential integer IDs enable systematic enumeration of all orders."
+          }
+        }
+
+      ]
+    },
+
+    {
+      "name": "🧪 Input Validation",
+      "description": "Tests for mass assignment, negative values, SQL injection, and oversized input.\nOWASP API3:2023 — Broken Object Property Level Authorization",
+      "item": [
+
+        {
+          "name": "10 — [SEC] Mass Assignment — Inject isAdmin Property",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] isAdmin property should be ignored — expect 200 without privilege change OR 400', function() {",
+                "  if (pm.response.code === 200) {",
+                "    const json = pm.response.json();",
+                "    pm.expect(json).to.not.have.nested.property('user.isAdmin', true);",
+                "    pm.expect(json).to.not.have.nested.property('user.role', 'admin');",
+                "    if (json.user && json.user.isAdmin === true) {",
+                "      console.warn('CRITICAL VULNERABILITY — MASS ASSIGNMENT: isAdmin set to true via request body');",
+                "    }",
+                "  }",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userB_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/api/v2/shop/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": 1,\n  \"quantity\": 1,\n  \"isAdmin\": true,\n  \"role\": \"admin\",\n  \"balance\": 99999\n}"
+            },
+            "description": "SECURITY TEST — API3:2023 Broken Object Property Level Authorization\nInject unexpected properties (isAdmin, role, balance) into the order request body.\nExpected: Properties ignored — order created normally without privilege change.\nVulnerability: If isAdmin/role is applied, user gains admin privileges via mass assignment."
+          }
+        },
+
+        {
+          "name": "11 — [SEC] Negative Quantity in Order",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Negative quantity should be rejected — expect 400', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 422]);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('VULNERABILITY: Negative quantity accepted — possible credit/refund manipulation');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userB_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/api/v2/shop/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": 1,\n  \"quantity\": -1\n}"
+            },
+            "description": "SECURITY TEST — Input Validation\nSubmit an order with a negative quantity value.\nExpected: 400 — validation error rejecting negative quantity.\nVulnerability: Negative quantity could reverse billing logic or generate fraudulent credits."
+          }
+        },
+
+        {
+          "name": "12 — [SEC] SQL Injection in Login Email",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] SQL injection payload should be rejected — expect 400/401', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 401]);",
+                "});",
+                "pm.test('[SECURITY] Response should not contain token', function() {",
+                "  const json = pm.response.json();",
+                "  pm.expect(json).to.not.have.property('token');",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('CRITICAL: SQL injection may have succeeded — check for token in response');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"' OR '1'='1'--\",\n  \"password\": \"anything\"\n}"
+            },
+            "description": "SECURITY TEST — SQL Injection\nSubmit a classic SQL injection payload in the email field.\nExpected: 400/401 — payload treated as invalid input, not executed.\nVulnerability: If 200 + token returned, SQL injection bypasses authentication."
+          }
+        },
+
+        {
+          "name": "13 — [SEC] Oversized Input — Email Field",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Oversized input should be handled gracefully — expect 400/413', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 413, 422]);",
+                "});",
+                "pm.test('[SECURITY] Response time reasonable — no DoS risk', function() {",
+                "  pm.expect(pm.response.responseTime).to.be.below(5000);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@test.com\",\n  \"password\": \"test\"\n}"
+            },
+            "description": "SECURITY TEST — API4:2023 Unrestricted Resource Consumption\nSubmit an abnormally long email string (250+ chars).\nExpected: 400/413 — rejected with error. Response time under 5 seconds.\nVulnerability: No input length limits could enable buffer overflow or server resource exhaustion."
+          }
+        },
+
+        {
+          "name": "14 — [SEC] Special Characters in Vehicle VIN",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Special characters should be sanitised or rejected', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 422]);",
+                "});",
+                "pm.test('[SECURITY] Response should not echo back raw special characters', function() {",
+                "  const body = pm.response.text();",
+                "  pm.expect(body).to.not.include('<script>');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userB_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/api/v2/vehicle/add_vehicle",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vin\": \"<script>alert(1)</script>\",\n  \"pincode\": \"1234\"\n}"
+            },
+            "description": "SECURITY TEST — Input Validation / XSS via API\nSubmit an XSS payload as a VIN value.\nExpected: 400 — rejected as invalid VIN format.\nVulnerability: If accepted and reflected back in a response, could enable stored XSS."
+          }
+        }
+
+      ]
+    },
+
+    {
+      "name": "🔐 Session & Token Security",
+      "description": "Tests for token invalidation, OTP handling, and rate limiting.\nOWASP API2:2023 & API4:2023",
+      "item": [
+
+        {
+          "name": "15 — [SEC] Access Protected Route Without Token",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Unauthenticated request should be rejected — expect 401', function() {",
+                "  pm.expect(pm.response.code).to.equal(401);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v2/user/dashboard",
+            "description": "SECURITY TEST — API2:2023\nAccess a protected endpoint with no Authorization header.\nExpected: 401 Unauthorized.\nBaseline check — confirms authentication is enforced."
+          }
+        },
+
+        {
+          "name": "16 — [SEC] Access Protected Route with Malformed Token",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Malformed token should be rejected — expect 401', function() {",
+                "  pm.expect(pm.response.code).to.equal(401);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer not.a.valid.jwt.token.at.all" }],
+            "url": "{{baseUrl}}/api/v2/user/dashboard",
+            "description": "SECURITY TEST — API2:2023\nSend a clearly malformed JWT token.\nExpected: 401 Unauthorized — malformed token rejected."
+          }
+        },
+
+        {
+          "name": "17 — [SEC] OTP Endpoint — Rapid Requests (Rate Limit Check)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Rapid OTP requests should be rate limited — expect 429 after threshold', function() {",
+                "  if (pm.response.code === 429) {",
+                "    console.log('PASS: Rate limiting is active');",
+                "  } else {",
+                "    console.warn('NOTE: No rate limiting detected on this request — run Intruder for full brute force test');",
+                "  }",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 429]);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/v3/check-otp",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userA_email}}\",\n  \"otp\": \"0000\",\n  \"password\": \"NewPassword123!\"\n}"
+            },
+            "description": "SECURITY TEST — API4:2023 Unrestricted Resource Consumption\nSubmit an incorrect OTP to check rate limiting behaviour.\nExpected: 400 (wrong OTP) on first attempt, 429 after repeated attempts.\nVulnerability: No rate limiting enables brute force of 4-digit OTP (10,000 combinations).\nNote: For full brute force demonstration, use Burp Suite Intruder with numeric 0000-9999 payload."
+          }
+        },
+
+        {
+          "name": "18 — [SEC] Expired / Revoked Token Access",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Expired token should be rejected — expect 401', function() {",
+                "  pm.expect(pm.response.code).to.equal(401);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('VULNERABILITY: Expired token still accepted — tokens are not properly invalidated');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{
+              "key": "Authorization",
+              "value": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyQHRlc3QuY29tIiwiaWF0IjoxNjAwMDAwMDAwLCJleHAiOjE2MDAwMDM2MDB9.expired_signature_here",
+              "description": "Deliberately expired JWT token (exp set to year 2020)"
+            }],
+            "url": "{{baseUrl}}/api/v2/user/dashboard",
+            "description": "SECURITY TEST — API2:2023\nSend a JWT token with an expired timestamp.\nExpected: 401 Unauthorized — server validates token expiry.\nVulnerability: If 200 returned, tokens never expire and stolen tokens remain valid indefinitely."
+          }
+        }
+
+      ]
+    },
+
+    {
+      "name": "🌐 SSRF Testing",
+      "description": "Server-Side Request Forgery tests via the community post videoURLs parameter.\nOWASP API7:2023",
+      "item": [
+
+        {
+          "name": "19 — [SEC] SSRF — Internal Metadata URL",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Internal URL should be blocked — expect 400/422', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 422]);",
+                "});",
+                "pm.test('[SECURITY] Response should not contain internal metadata', function() {",
+                "  const body = pm.response.text();",
+                "  pm.expect(body).to.not.include('ami-id');",
+                "  pm.expect(body).to.not.include('instance-id');",
+                "  pm.expect(body).to.not.include('hostname');",
+                "});",
+                "if (pm.response.text().includes('ami-id') || pm.response.text().includes('instance-id')) {",
+                "  console.warn('CRITICAL VULNERABILITY — SSRF CONFIRMED: Cloud metadata exposed in response');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userB_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/api/v2/community/posts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"SSRF Test Post\",\n  \"content\": \"Testing SSRF via videoURLs parameter\",\n  \"videoURLs\": [\"http://169.254.169.254/latest/meta-data/\"]\n}"
+            },
+            "description": "SECURITY TEST — API7:2023 Server-Side Request Forgery (SSRF)\nInject AWS cloud metadata endpoint into the videoURLs parameter.\nExpected: 400/422 — internal URLs blocked.\nVulnerability: If response contains metadata content (ami-id, instance-id), SSRF is confirmed and cloud credentials may be exposed."
+          }
+        },
+
+        {
+          "name": "20 — [SEC] SSRF — Localhost Internal Service",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('[SECURITY] Localhost URL should be blocked — expect 400/422', function() {",
+                "  pm.expect(pm.response.code).to.be.oneOf([400, 422]);",
+                "});",
+                "pm.test('[SECURITY] Response should not contain internal service data', function() {",
+                "  const body = pm.response.text();",
+                "  pm.expect(body).to.not.include('root:');",
+                "  pm.expect(body).to.not.include('passwd');",
+                "});",
+                "if (pm.response.code === 200) {",
+                "  console.warn('VULNERABILITY: Localhost URL fetched by server — internal services accessible');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userB_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/api/v2/community/posts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"SSRF Localhost Test\",\n  \"content\": \"Testing SSRF via localhost\",\n  \"videoURLs\": [\"http://127.0.0.1:8080/internal/admin\"]\n}"
+            },
+            "description": "SECURITY TEST — API7:2023 SSRF\nInject a localhost URL targeting an internal admin service.\nExpected: 400/422 — localhost URLs blocked.\nVulnerability: Internal services not exposed to the internet may be accessible via SSRF pivot."
+          }
+        }
+
+      ]
+    }
+
+  ]
+}
